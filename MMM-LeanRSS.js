@@ -9,65 +9,57 @@ Module.register('MMM-LeanRSS', {
 
   start() {
     for (const k of ['display', 'polling']) this.config[k] = { ...this.defaults[k], ...this.config[k] };
-    this.items = []; this.ptfIdx = 0; this.ptfTimer = null; this.sendSocketNotification('RSS_INIT', this.config);
+    this.config.display.scrollSpeed = Math.max(this.config.display.scrollSpeed, 1);
+    this.items = []; this.idx = 0; this.sendSocketNotification('RSS_INIT', this.config);
   },
 
   socketNotificationReceived(n, p) {
     if (n !== 'RSS_UPDATE') return;
-    const sig = p.items.map(i => i.url).join() + (this.config.display.showAge ? Date.now() / 3_600_000 | 0 : '');
-    if (sig === this.sig) return; this.sig = sig; this.items = p.items; this.updateDom(); this.scheduleTick();
+    const sig = p.items.map(i => i.url + i.title).join() + (this.config.display.showAge ? Date.now() / 3_600_000 | 0 : '');
+    if (sig === this.sig) return;
+    this.sig = sig; this.items = p.items; this.idx %= p.items.length;
+    if (this.hidden || !this.track?.getAnimations().length) this.updateDom();
+    else this.track.onanimationiteration = () => this.updateDom();
+    this.scheduleTick();
   },
 
-  suspend() { clearTimeout(this.ptfTimer); document.getElementById(this.identifier).classList.add('rss-paused'); },
+  suspend() { clearTimeout(this.timer); document.getElementById(this.identifier).classList.add('rss-paused'); },
   resume() { document.getElementById(this.identifier).classList.remove('rss-paused'); this.scheduleTick(); },
 
   scheduleTick() {
-    clearTimeout(this.ptfTimer);
-    if (this.config.display.direction !== 'ptf' || this.items.length < 2) return;
-    const spd = Math.max(this.config.display.scrollSpeed, 1), dwell = Math.max(this.items[this.ptfIdx % this.items.length].title.length * 8 / spd, 2) * 1000;
-    this.ptfTimer = setTimeout(() => { this.ptfIdx = (this.ptfIdx + 1) % this.items.length; this.updateDom(); this.scheduleTick(); }, dwell);
+    clearTimeout(this.timer);
+    if (this.config.display.direction !== 'ptf' || this.items.length < 2 || this.hidden) return;
+    this.timer = setTimeout(() => { this.idx = (this.idx + 1) % this.items.length; this.updateDom(); this.scheduleTick(); }, Math.max(this.pace([this.items[this.idx]]), 2) * 1000);
+  },
+
+  pace(items) {
+    const d = this.config.display;
+    return items.reduce((n, i) => n + i.title.length + 3 + (d.showSource ? i.source.length + 3 : 0), 0) * 8 / d.scrollSpeed;
   },
 
   getDom() {
-    const d = this.config.display, wrap = document.createElement('div');
-    wrap.className = 'mmm-rss' + (d.compact ? ' mmm-rss--compact' : '');
-    if (d.scale !== 1) wrap.style.zoom = d.scale;
-    if (!this.items.length) return wrap;
-
-    const mk = (cls, txt) => { const e = document.createElement('span'); e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
-    const buildItem = item => {
-      const span = document.createElement('a');
-      span.className = 'rss-item'; span.href = item.url; span.target = '_blank';
-      if (item.color) span.style.setProperty('--rss-item-color', item.color);
-      if (d.showSource && item.source) span.appendChild(mk('rss-source', item.source));
-      span.appendChild(mk('rss-title', item.title));
-      if (d.showAge) { const h = Math.floor((Date.now() - item.pubDate) / 3_600_000); span.appendChild(mk('rss-age', h < 1 ? '<1h' : h < 24 ? h + 'h' : (h / 24 | 0) + 'd')); }
-      return span;
+    const d = this.config.display, dir = d.direction;
+    const mk = (tag, cls, ...kids) => { const e = document.createElement(tag); e.className = cls; e.append(...kids); return e; };
+    const build = i => {
+      const a = mk('a', 'rss-item', mk('span', 'rss-title', i.title));
+      a.href = i.url; a.target = '_blank'; a.rel = 'noreferrer';
+      if (i.color) a.style.setProperty('--rss-item-color', i.color);
+      if (d.showSource && i.source) a.prepend(mk('span', 'rss-source', i.source));
+      if (d.showAge) { const h = Math.floor((Date.now() - i.pubDate) / 3_600_000); a.append(mk('span', 'rss-age', h < 1 ? '<1h' : h < 24 ? h + 'h' : (h / 24 | 0) + 'd')); }
+      return a;
     };
 
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      const ul = document.createElement('ul'); ul.className = 'rss-static-list';
-      this.items.forEach(i => { const li = document.createElement('li'); li.appendChild(buildItem(i)); ul.appendChild(li); });
-      wrap.appendChild(ul); return wrap;
-    }
+    const wrap = mk('div', `mmm-rss mmm-rss--${dir}${d.compact ? ' mmm-rss--compact' : ''}`);
+    if (d.scale !== 1) wrap.style.zoom = d.scale;
+    if (!this.items.length) return wrap;
+    if (dir === 'ptf') { wrap.append(build(this.items[this.idx])); return wrap; }
 
-    const dir = d.direction;
-    if (dir === 'ptf') {
-      wrap.classList.add('mmm-rss--ptf');
-      wrap.appendChild(buildItem(this.items[this.ptfIdx % this.items.length]));
-      return wrap;
-    }
-
-    const vertical = dir === 'ttb' || dir === 'btt';
-    if (vertical) wrap.classList.add('mmm-rss--vertical');
-    const track = document.createElement('div');
-    track.className = 'rss-ticker-track rss-ticker-track--' + dir + (d.pauseOnHover ? '' : ' rss-ticker-track--no-pause');
-    const frag = document.createDocumentFragment();
-    this.items.forEach(item => { frag.appendChild(buildItem(item)); if (!vertical) frag.appendChild(mk('rss-sep')); });
-    track.append(frag, frag.cloneNode(true));
-    const spd = Math.max(d.scrollSpeed, 1), chars = this.items.reduce((n, i) => n + i.title.length + 3 + (d.showSource ? i.source.length + 3 : 0), 0);
-    track.style.animationDuration = `${(vertical ? this.items.length * 35 : chars * 8) / spd}s`;
-    wrap.appendChild(track);
+    const pace = this.pace(this.items), copies = 1 + (innerWidth * 1.5 / d.scale / (pace * d.scrollSpeed) | 0);
+    const half = document.createDocumentFragment();
+    for (let n = 0; n < copies; n++) for (const i of this.items) half.append(build(i), mk('span', 'rss-sep'));
+    const track = this.track = mk('div', 'rss-ticker-track' + (d.pauseOnHover ? '' : ' rss-ticker-track--no-pause'), half.cloneNode(true), half);
+    track.style.animationDuration = `${copies * (dir === 'ttb' || dir === 'btt' ? this.items.length * 35 / d.scrollSpeed : pace)}s`;
+    wrap.append(track);
     return wrap;
   },
 });

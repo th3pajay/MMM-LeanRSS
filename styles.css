@@ -13,13 +13,15 @@
   display: inline-flex; align-items: center;
   animation: mmm-rss-scroll linear infinite;
 }
-.MMM-LeanRSS .mmm-rss .rss-ticker-track--ltr,
-.MMM-LeanRSS .mmm-rss .rss-ticker-track--ttb { animation-direction: reverse; }
-.MMM-LeanRSS .mmm-rss .rss-ticker-track--ttb,
-.MMM-LeanRSS .mmm-rss .rss-ticker-track--btt { flex-direction: column; align-items: center; --rss-to: 0 -50%; }
 .MMM-LeanRSS .mmm-rss .rss-ticker-track:not(.rss-ticker-track--no-pause):hover,
 .MMM-LeanRSS.rss-paused .rss-ticker-track { animation-play-state: paused; }
-.MMM-LeanRSS .mmm-rss.mmm-rss--vertical { justify-content: center; mask-image: linear-gradient(to bottom, transparent, black 10%, black 90%, transparent); }
+.MMM-LeanRSS .mmm-rss:is(.mmm-rss--ltr, .mmm-rss--ttb) .rss-ticker-track { animation-direction: reverse; }
+.MMM-LeanRSS .mmm-rss:is(.mmm-rss--ttb, .mmm-rss--btt) {
+  justify-content: center; align-items: flex-start; mask-image: linear-gradient(to bottom, transparent, black 10%, black 90%, transparent);
+  .rss-ticker-track { flex-direction: column; --rss-to: 0 -50%; }
+  .rss-item { height: 35px; padding-block: 0; }
+  .rss-sep { display: none; }
+}
 .MMM-LeanRSS .mmm-rss.mmm-rss--ptf { justify-content: center; }
 .MMM-LeanRSS .mmm-rss.mmm-rss--ptf .rss-item { animation: mmm-rss-wipe .9s cubic-bezier(.4,0,.2,1); }
 .MMM-LeanRSS .mmm-rss.mmm-rss--ptf :is(.rss-item, .rss-title) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
@@ -30,8 +32,9 @@
 .MMM-LeanRSS .mmm-rss .rss-age { color: var(--rss-text-muted); font-size: .7em; border: 1px solid rgba(255,255,255,.2); border-radius: 3px; padding: 0 .35em; }
 .MMM-LeanRSS .mmm-rss .rss-sep { display: inline-block; height: .8em; border-left: 1px solid var(--rss-text-muted); margin: 0 .6em; }
 
-.MMM-LeanRSS .mmm-rss .rss-static-list { list-style: none; margin: 0; padding: 0; max-height: 6em; overflow-y: auto; }
-.MMM-LeanRSS .mmm-rss .rss-static-list li { padding: 3px 0; color: var(--rss-text-secondary); }
+@media (prefers-reduced-motion) {
+  .MMM-LeanRSS .mmm-rss { overflow: auto; scrollbar-width: none; :is(.rss-ticker-track, .rss-item) { animation: none !important; } }
+}
 
 @keyframes mmm-rss-scroll { to { translate: var(--rss-to, -50% 0); } }
 @keyframes mmm-rss-wipe   { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
