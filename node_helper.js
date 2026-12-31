@@ -17,6 +17,22 @@ module.exports = NodeHelper.create({
     this.poll();
   },
 
+  parse(buf, type) {
+    const items = [];
+    let xml = new TextDecoder().decode(buf);
+    if (xml.includes('\ufffd')) xml = new TextDecoder(/(?:charset|encoding)=["']?(?!utf)([\w-]+)/i.exec(type + xml.slice(0, 200))?.[1]).decode(buf);
+    for (const b of xml.split(/<(?:item|entry)[\s>]/i, C.MAX_ITEMS + 1).slice(1)) {
+      const t = /^(?:(?!<title)[\s\S])*<title[^<>]*>([\s\S]{0,1000}?)<\/title>/i.exec(b);
+      const url = /<link[^<>]*>(?:\s|<!\[CDATA\[)*(https?:[^<]+)/i.exec(b)?.[1]
+        ?? (/<link(?![^<>]*rel=["'](?!alternate["']))[^<>]+href=(["'])\s*(https?:[^<>]+?)\1/i.exec(b) ?? /<link[^<>]+href=(["'])\s*(https?:[^<>]+?)\1/i.exec(b))?.[2];
+      if (!t || !url) continue;
+      const d = /<(pubDate|published|dc:date)[^<>]*>([^<]{0,100})<\/\1>/i.exec(b) || /<(updated)[^<>]*>([^<]{0,100})<\/\1>/i.exec(b);
+      const title = clean(t[1]);
+      items.push({ title: title.length > C.MAX_TITLE_LENGTH ? title.slice(0, C.MAX_TITLE_LENGTH - 1) + '…' : title, url: clean(url), pubDate: d && Date.parse(clean(d[2])) || Date.now() });
+    }
+    return items;
+  },
+
   async poll() {
     const { feeds, polling } = this.config;
     const ok = await Promise.all(feeds.map(async f => {
@@ -24,22 +40,14 @@ module.exports = NodeHelper.create({
         const r = await fetch(f.url, { signal: AbortSignal.timeout(Math.max(polling.fetchTimeout, 1000)), headers: { 'User-Agent': 'MagicMirror', ...this.cache[f.url]?.headers } });
         if (r.status === 304) return true;
         if (!r.ok) throw new Error(r.status);
-        const headers = { 'If-None-Match': r.headers.get('etag') ?? undefined, 'If-Modified-Since': r.headers.get('last-modified') ?? undefined }, items = [], chunks = [];
+        const headers = { 'If-None-Match': r.headers.get('etag') ?? undefined, 'If-Modified-Since': r.headers.get('last-modified') ?? undefined }, chunks = [];
         let size = 0;
         for await (const c of r.body) { if ((size += c.length) > C.MAX_BODY_BYTES) throw new Error('feed too large'); chunks.push(c); }
-        for (const b of new TextDecoder().decode(Buffer.concat(chunks)).split(/<(?:item|entry)[\s>]/i, C.MAX_ITEMS + 1).slice(1)) {
-          const t = /<title[^<>]*>([\s\S]{0,1000}?)<\/title>/i.exec(b);
-          const l = /<link(?![^<>]*rel="(?!alternate"))[^<>]+href="([^"<>]+)"/i.exec(b) || /<link[^<>]+href="([^"<>]+)"/i.exec(b) || /<link[^<>]*>([\s\S]{0,2000}?)<\/link>/i.exec(b);
-          if (!t || !l) continue;
-          const d = /<(pubDate|published)[^<>]*>([^<]{0,100})<\/\1>/i.exec(b) || /<(updated)[^<>]*>([^<]{0,100})<\/\1>/i.exec(b);
-          const title = clean(t[1]), url = clean(l[1]);
-          if (!/^https?:/i.test(url)) continue;
-          items.push({ title: title.length > C.MAX_TITLE_LENGTH ? title.slice(0, C.MAX_TITLE_LENGTH - 1) + '…' : title, url, pubDate: d && Date.parse(clean(d[2])) || Date.now() });
-        }
+        const items = this.parse(Buffer.concat(chunks), r.headers.get('content-type'));
         if (!items.length) throw new Error('no items');
         this.cache[f.url] = JSON.parse(JSON.stringify({ headers, items }));
         return true;
-      } catch (e) { console.error(`[MMM-LeanRSS] [HELPER] ${f.label}: ${e.message}`); }
+      } catch (e) { console.error(`[MMM-LeanRSS] [HELPER] ${f.label}: ${e.cause?.code ?? e.message}`); }
     }));
     this.send();
     clearTimeout(this.timer);
