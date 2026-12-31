@@ -9,7 +9,8 @@ Module.register('MMM-LeanRSS', {
 
   start() {
     for (const k of ['display', 'polling']) this.config[k] = { ...this.defaults[k], ...this.config[k] };
-    this.config.display.scrollSpeed = Math.max(this.config.display.scrollSpeed, 1);
+    this.config.display.scrollSpeed = Math.max(this.config.display.scrollSpeed, 1) || 60;
+    if (matchMedia('(prefers-reduced-motion)').matches) this.config.display.direction = 'ptf';
     this.items = []; this.idx = 0; this.sendSocketNotification('RSS_INIT', this.config);
   },
 
@@ -54,11 +55,11 @@ Module.register('MMM-LeanRSS', {
     if (!this.items.length) return wrap;
     if (dir === 'ptf') { wrap.append(build(this.items[this.idx])); return wrap; }
 
-    const pace = this.pace(this.items), copies = 1 + (innerWidth * 1.5 / d.scale / (pace * d.scrollSpeed) | 0);
+    const copies = 1 + (innerWidth * 1.5 / d.scale / (this.pace(this.items) * d.scrollSpeed) | 0);
     const half = document.createDocumentFragment();
     for (let n = 0; n < copies; n++) for (const i of this.items) half.append(build(i), mk('span', 'rss-sep'));
     const track = this.track = mk('div', 'rss-ticker-track' + (d.pauseOnHover ? '' : ' rss-ticker-track--no-pause'), half.cloneNode(true), half);
-    track.style.animationDuration = `${copies * (dir === 'ttb' || dir === 'btt' ? this.items.length * 35 / d.scrollSpeed : pace)}s`;
+    track.onanimationstart = () => { track.style.animationDuration = `${(dir === 'ttb' || dir === 'btt' ? track.offsetHeight : track.offsetWidth) * d.scale / 2 / d.scrollSpeed}s`; };
     wrap.append(track);
     return wrap;
   },
